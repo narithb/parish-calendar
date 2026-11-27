@@ -1,0 +1,15 @@
+{
+  "name": "parish-planning-calendar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Collaborative calendar for Catholic parish and community event planning",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/api.test.js"
+  },
+  "engines": {
+    "node": ">=18.2"
+  },
+  "license": "UNLICENSED"
+}

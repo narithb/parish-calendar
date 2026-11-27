@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parish Planning Calendar</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="bg-art" aria-hidden="true"><div class="rays"></div></div>
+
+  <header class="site-header">
+    <div class="brand">
+      <span class="cross" aria-hidden="true">✠</span>
+      <div>
+        <h1>Parish Planning Calendar</h1>
+        <p class="tagline">Planning our life together, one day at a time</p>
+      </div>
+    </div>
+    <div id="user-bar" hidden>
+      <span id="user-name"></span>
+      <button id="logout-btn" class="btn ghost" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="auth-view" class="card auth-card" hidden>
+      <div class="tabs" role="tablist">
+        <button id="tab-login" class="tab active" role="tab" aria-selected="true" type="button">Sign in</button>
+        <button id="tab-register" class="tab" role="tab" aria-selected="false" type="button">Create account</button>
+      </div>
+      <form id="auth-form" novalidate>
+        <label id="name-field" class="field" hidden>
+          Full name
+          <input id="auth-name" name="name" autocomplete="name" maxlength="80">
+        </label>
+        <label class="field">
+          Email
+          <input id="auth-email" name="email" type="email" autocomplete="email" required maxlength="254">
+        </label>
+        <label class="field">
+          Password
+          <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="200">
+        </label>
+        <p id="auth-error" class="error" role="alert"></p>
+        <button id="auth-submit" class="btn primary" type="submit">Sign in</button>
+      </form>
+    </section>
+
+    <section id="calendar-view" hidden>
+      <div class="toolbar">
+        <div class="month-nav">
+          <button id="prev-month" class="btn ghost" type="button" aria-label="Previous month">‹</button>
+          <h2 id="month-label"></h2>
+          <button id="next-month" class="btn ghost" type="button" aria-label="Next month">›</button>
+          <button id="today-btn" class="btn ghost" type="button">Today</button>
+        </div>
+        <div class="toolbar-right">
+          <span id="sync-status" class="sync" aria-live="polite"></span>
+          <button id="add-btn" class="btn primary" type="button">+ Add event</button>
+        </div>
+      </div>
+
+      <div id="filters" class="filters" role="group" aria-label="Filter by category"></div>
+
+      <div class="layout">
+        <div class="card">
+          <div id="month-grid" class="grid"></div>
+        </div>
+        <aside class="card">
+          <h3 id="day-heading"></h3>
+          <ul id="day-events" class="event-list"></ul>
+          <h3>Coming up</h3>
+          <ul id="upcoming" class="event-list"></ul>
+
+          <h3>Community comments</h3>
+          <form id="comment-form" class="comment-form">
+            <label class="field">
+              <textarea id="comment-input" rows="2" maxlength="500" required placeholder="Share an idea, question or prayer request…"></textarea>
+            </label>
+            <div class="comment-actions">
+              <span id="comment-error" class="error" role="alert"></span>
+              <button id="comment-submit" class="btn primary" type="submit">Post</button>
+            </div>
+          </form>
+          <ul id="comments" class="comment-list"></ul>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="event-dialog" aria-labelledby="dialog-title">
+    <form id="event-form" class="dialog-form">
+      <h3 id="dialog-title">New event</h3>
+      <p id="ev-meta" class="meta"></p>
+      <label class="field">
+        Title
+        <input id="ev-title" required maxlength="120">
+      </label>
+      <div class="row">
+        <label class="field">
+          Date
+          <input id="ev-date" type="date" required>
+        </label>
+        <label class="field">
+          Category
+          <select id="ev-category" required></select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field">
+          Start time
+          <input id="ev-start" type="time">
+        </label>
+        <label class="field">
+          End time
+          <input id="ev-end" type="time">
+        </label>
+      </div>
+      <label class="field">
+        Location
+        <input id="ev-location" maxlength="200" placeholder="e.g. Parish Hall">
+      </label>
+      <label class="field">
+        Details
+        <textarea id="ev-description" maxlength="2000" rows="4"></textarea>
+      </label>
+      <p id="ev-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="ev-delete" class="btn danger" type="button" hidden>Delete</button>
+        <span class="spacer"></span>
+        <button id="ev-cancel" class="btn ghost" type="button">Cancel</button>
+        <button id="ev-save" class="btn primary" type="submit">Save event</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="site-footer">
+    <p><em>Ad majorem Dei gloriam</em></p>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
