@@ -1,34 +1,25 @@
-# Parish Planning Calendar
+# Community Master Calendar
 
-A shared, real-time calendar for parish and community event planning. Members create
-an account with their name and email, then add, edit and browse events together.
-Everyone sees the same calendar, and changes made by one member appear for the others
-within 30 seconds (or immediately when they return to the tab).
+A shared master calendar for a community, parish or neighbourhood group. Anyone can:
 
-Styled with a Catholic-inspired palette: Marian blue, liturgical gold, burgundy and parchment.
+- **Add an event** with a title, event type, date, times, location and details
+- **Sign up** for an event by entering their name, and optionally an email and phone number
+- **Post a comment** in the sidebar
 
-## Features
-
-- Account sign-up and sign-in with name, email and password (passwords are hashed with scrypt)
-- Month view with event previews, plus a day panel and "Coming up" list
-- Create, edit and delete events: title, date, start/end time, category, location, details
-- Categories with colour coding: Liturgy, Sacrament, Ministry, Formation, Youth,
-  Fellowship, Outreach, Prayer, Other
-- Category filters
-- Collaborative editing: any signed-in member can edit any event, and the calendar shows who last changed it
-- Live refresh of other members' changes
-
-## Requirements
-
-- Node.js 18.2 or newer (developed on Node 22). There are no third-party dependencies.
+No account is needed. Organizers sign in with one shared password to remove events,
+sign-ups and comments, and to see contact details. Everyone else sees names only.
 
 ## Run it
 
+Requires Node.js 18.2 or newer. There are no third-party packages.
+
 ```bash
-npm start
+ADMIN_PASSWORD='choose-a-strong-password' npm start
 ```
 
-Then open http://localhost:3000. Set `PORT` to change the port.
+Then open http://localhost:3000.
+
+Without `ADMIN_PASSWORD`, the calendar still works for visitors, but organizer sign-in is disabled.
 
 ## Run the tests
 
@@ -38,44 +29,50 @@ npm test
 
 ## Configuration
 
-| Variable         | Default                  | Purpose                                              |
-| ---------------- | ------------------------ | ---------------------------------------------------- |
-| `PORT`           | `3000`                   | HTTP port                                            |
-| `DATA_FILE`      | `data/db.json`           | Where users, sessions and events are stored          |
-| `SECURE_COOKIES` | unset                    | Set to `1` when serving over HTTPS so cookies are marked `Secure` |
+| Variable         | Default        | Purpose                                                              |
+| ---------------- | -------------- | -------------------------------------------------------------------- |
+| `ADMIN_PASSWORD` | unset          | Password for organizer sign-in. Required to remove items or see contact details. |
+| `PORT`           | `3000`         | HTTP port                                                            |
+| `DATA_FILE`      | `data/db.json` | Where events, sign-ups, comments and sessions are stored             |
+| `SECURE_COOKIES` | unset          | Set to `1` when serving over HTTPS so the sign-in cookie is marked `Secure` |
+| `TRUST_PROXY`    | unset          | Set to `1` when behind a reverse proxy, so rate limits use the real visitor address |
 
-## Data and backups
+## Privacy and safety
 
-All data lives in one JSON file (`data/db.json`). It is written atomically, but there is no
-automatic backup. Copy that file regularly. It is suitable for a single parish or small group.
-For larger deployments, move the storage layer to a database such as PostgreSQL or SQLite.
+- Email and phone numbers are only returned to signed-in organizers. The public calendar returns names only.
+- The sign-up form says that contact details are used only to contact people about the event.
+- Organizer sessions expire after 12 hours. Five wrong passwords from one address lock sign-in for 15 minutes.
+- Each address can make at most 60 changes per minute.
+- A hidden "website" field catches simple automated spam. Real visitors never see it.
+- Anyone can add events and comments, so organizers should check them and remove anything inappropriate.
+- Visitors cannot remove their own sign-up or comment. Ask an organizer to do it.
 
 ## Deploying
 
-- Run behind HTTPS (for example a reverse proxy such as Caddy or nginx) and set `SECURE_COOKIES=1`.
-- Keep the `data/` directory outside any public web root, and back it up.
-- Accounts are not email-verified yet. Anyone can register with any address. If that matters
-  for your parish, add an email confirmation step before go-live.
+- Run behind HTTPS, for example with a hosting service that provides it. Set `SECURE_COOKIES=1`.
+- Set `ADMIN_PASSWORD` in the hosting service's environment settings, not in the code.
+- Keep `data/` on persistent storage, and back up `data/db.json` regularly. It holds every sign-up's contact details.
 
 ## Project layout
 
 ```
-server.js            HTTP server, JSON storage, auth and the events API
-public/index.html    Page structure
+server.js            HTTP server, JSON storage, sign-ups, comments and organizer sign-in
+public/index.html    Page structure and dialogs
 public/styles.css    Theme and layout
-public/app.js        Calendar UI, live refresh, event dialog
+public/app.js        Calendar, sign-up and comment interface
 test/api.test.js     API tests (node:test)
 ```
 
 ## API overview
 
-| Method | Path                 | Auth | Description                        |
-| ------ | -------------------- | ---- | ---------------------------------- |
-| POST   | `/api/register`      | no   | Create account (name, email, password) |
-| POST   | `/api/login`         | no   | Sign in                            |
-| POST   | `/api/logout`        | no   | Sign out                           |
-| GET    | `/api/me`            | yes  | Current user                       |
-| GET    | `/api/events`        | yes  | All events and the category list   |
-| POST   | `/api/events`        | yes  | Create an event                    |
-| PUT    | `/api/events/:id`    | yes  | Update an event                    |
-| DELETE | `/api/events/:id`    | yes  | Delete an event                    |
+| Method | Path                                   | Who          | Description                                |
+| ------ | -------------------------------------- | ------------ | ------------------------------------------ |
+| GET    | `/api/calendar`                        | anyone       | Events, sign-up names, comments, event types |
+| POST   | `/api/events`                          | anyone       | Add an event                               |
+| POST   | `/api/events/:id/signups`              | anyone       | Sign up for an event                       |
+| POST   | `/api/comments`                        | anyone       | Post a comment                             |
+| POST   | `/api/admin/login`                     | organizers   | Organizer sign-in                          |
+| POST   | `/api/admin/logout`                    | organizers   | Organizer sign-out                         |
+| DELETE | `/api/events/:id`                      | organizers   | Remove an event                            |
+| DELETE | `/api/events/:id/signups/:signupId`    | organizers   | Remove a sign-up                           |
+| DELETE | `/api/comments/:id`                    | organizers   | Remove a comment                           |

@@ -5,31 +5,37 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const util = require('node:util');
-
-const scrypt = util.promisify(crypto.scrypt);
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_BODY_BYTES = 100 * 1024;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const SECURE_COOKIES = process.env.SECURE_COOKIES === '1';
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 
-const CATEGORIES = [
-  'Liturgy',
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // organizer sessions last 12 hours
+const MAX_BODY_BYTES = 100 * 1024;
+const RATE_WINDOW_MS = 60 * 1000;
+const RATE_MAX_WRITES = 60; // per IP per minute
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 5; // per IP per 15 minutes
+const COMMENT_LIST_LIMIT = 100;
+
+const EVENT_TYPES = [
+  'Worship',
   'Sacrament',
   'Ministry',
-  'Formation',
   'Youth',
-  'Fellowship',
+  'Family',
+  'Education',
+  'Fundraiser',
   'Outreach',
-  'Prayer',
+  'Social',
   'Other',
 ];
-const COMMENT_MAX_LENGTH = 500;
-const COMMENT_LIST_LIMIT = 100;
+const LIMITS = { name: 80, title: 120, location: 200, description: 2000, comment: 500, email: 254 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^\+?[0-9 ()\-.]{7,20}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -52,16 +58,20 @@ const bad = (message) => new HttpError(400, message);
 // ---------- Storage (JSON file, written atomically) ----------
 
 function loadDb() {
+  let data = {};
   try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
   } catch (err) {
-    if (err.code === 'ENOENT') return { users: [], events: [], comments: [], sessions: {} };
-    throw err;
+    if (err.code !== 'ENOENT') throw err;
   }
+  return {
+    events: data.events || [],
+    comments: data.comments || [],
+    sessions: data.sessions || {},
+  };
 }
 
 const db = loadDb();
-db.comments ??= []; // older data files may not have this list yet
 let writeQueue = Promise.resolve();
 
 // Snapshot is taken synchronously; writes are serialized so they never interleave.
@@ -144,95 +154,93 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+function sha256(value) {
+  return crypto.createHash('sha256').update(value).digest();
+}
+
+function clientIp(req) {
+  if (TRUST_PROXY && req.headers['x-forwarded-for']) {
+    return req.headers['x-forwarded-for'].split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+// Simple fixed-window limiter for writes, to slow down spam and scripted abuse.
+const writeHits = new Map();
+function writeRateLimited(req) {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const entry = writeHits.get(ip);
+  if (!entry || entry.reset < now) {
+    writeHits.set(ip, { count: 1, reset: now + RATE_WINDOW_MS });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > RATE_MAX_WRITES;
+}
+
+// Failed organizer sign-ins are limited more tightly to block password guessing.
+const loginFailures = new Map();
+
 function isValidDate(s) {
   if (!DATE_RE.test(s)) return false;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
 }
 
-async function hashPassword(password) {
-  const salt = crypto.randomBytes(16);
-  const key = await scrypt(password, salt, 64);
-  return `${salt.toString('hex')}:${key.toString('hex')}`;
+function requireText(value, message, max) {
+  const s = text(value);
+  if (!s) throw bad(message);
+  if (s.length > max) throw bad(`Please keep it to ${max} characters or fewer.`);
+  return s;
 }
 
-async function verifyPassword(password, stored) {
-  const [saltHex, keyHex] = stored.split(':');
-  const expected = Buffer.from(keyHex, 'hex');
-  const actual = await scrypt(password, Buffer.from(saltHex, 'hex'), expected.length);
-  return crypto.timingSafeEqual(actual, expected);
+function optionalEmail(value) {
+  const s = text(value).toLowerCase();
+  if (!s) return '';
+  if (!EMAIL_RE.test(s) || s.length > LIMITS.email) throw bad('That email address does not look right.');
+  return s;
 }
 
-function publicUser(user) {
-  return { id: user.id, name: user.name, email: user.email };
-}
-
-function createSession(userId) {
-  const token = crypto.randomBytes(32).toString('hex');
-  db.sessions[token] = { userId, expiresAt: Date.now() + SESSION_TTL_MS };
-  return token;
-}
-
-function getSessionUser(req) {
-  const token = parseCookies(req.headers.cookie).sid;
-  if (!token || !Object.hasOwn(db.sessions, token)) return null;
-  const session = db.sessions[token];
-  if (session.expiresAt < Date.now()) {
-    delete db.sessions[token];
-    return null;
+function optionalPhone(value) {
+  const s = text(value);
+  if (!s) return '';
+  if (!PHONE_RE.test(s) || s.replace(/\D/g, '').length < 7) {
+    throw bad('That phone number does not look right.');
   }
-  return db.users.find((u) => u.id === session.userId) || null;
+  return s;
 }
 
-function requireUser(req) {
-  const user = getSessionUser(req);
-  if (!user) throw new HttpError(401, 'Please sign in to continue.');
-  return user;
+// The honeypot field is hidden from people; only automated form-fillers complete it.
+function rejectSpam(body) {
+  if (text(body.website)) throw bad('Submission could not be accepted.');
 }
 
-function nameById(id) {
-  const user = db.users.find((u) => u.id === id);
-  return user ? user.name : 'Former member';
-}
-
-function eventOut(ev) {
-  return {
-    ...ev,
-    createdByName: nameById(ev.createdById),
-    updatedByName: nameById(ev.updatedById),
-  };
-}
-
-function cleanEvent(input) {
-  if (!input || typeof input !== 'object') throw bad('Invalid event data.');
-
-  const title = text(input.title);
-  if (!title) throw bad('Please give the event a title.');
-  if (title.length > 120) throw bad('Title must be 120 characters or fewer.');
-
-  const date = text(input.date);
+function cleanEvent(body) {
+  rejectSpam(body);
+  const createdBy = requireText(body.name, 'Please enter your name so others know who added this event.', LIMITS.name);
+  const title = requireText(body.title, 'Please give the event a title.', LIMITS.title);
+  const type = text(body.type);
+  if (!EVENT_TYPES.includes(type)) throw bad('Please choose an event type.');
+  const date = text(body.date);
   if (!isValidDate(date)) throw bad('Please choose a valid date.');
 
-  const startTime = text(input.startTime);
-  const endTime = text(input.endTime);
+  const startTime = text(body.startTime);
+  const endTime = text(body.endTime);
   if ((startTime && !TIME_RE.test(startTime)) || (endTime && !TIME_RE.test(endTime))) {
     throw bad('Times must be in HH:MM format.');
   }
   if (endTime && !startTime) throw bad('Add a start time before an end time.');
-  if (startTime && endTime && endTime <= startTime) {
-    throw bad('End time must be after the start time.');
+  if (startTime && endTime && endTime <= startTime) throw bad('End time must be after the start time.');
+
+  const location = text(body.location);
+  if (location.length > LIMITS.location) throw bad(`Location must be ${LIMITS.location} characters or fewer.`);
+  const description = text(body.description);
+  if (description.length > LIMITS.description) {
+    throw bad(`Details must be ${LIMITS.description} characters or fewer.`);
   }
 
-  const category = text(input.category);
-  if (!CATEGORIES.includes(category)) throw bad('Please choose a category.');
-
-  const location = text(input.location);
-  if (location.length > 200) throw bad('Location must be 200 characters or fewer.');
-
-  const description = text(input.description);
-  if (description.length > 2000) throw bad('Details must be 2000 characters or fewer.');
-
-  return { title, date, startTime, endTime, category, location, description };
+  return { title, type, date, startTime, endTime, location, description, createdBy };
 }
 
 function findEvent(id) {
@@ -241,142 +249,157 @@ function findEvent(id) {
   return ev;
 }
 
+// ---------- Organizer sessions ----------
+
+function isAdmin(req) {
+  const token = parseCookies(req.headers.cookie).sid;
+  if (!token || !Object.hasOwn(db.sessions, token)) return false;
+  if (db.sessions[token].expiresAt < Date.now()) {
+    delete db.sessions[token];
+    return false;
+  }
+  return true;
+}
+
+function requireAdmin(req) {
+  if (!isAdmin(req)) throw new HttpError(403, 'Organizer sign-in is required for this action.');
+}
+
+// ---------- Output shaping (contact details only for organizers) ----------
+
+function signupOut(s, admin) {
+  const base = { id: s.id, name: s.name, createdAt: s.createdAt };
+  return admin ? { ...base, email: s.email, phone: s.phone } : base;
+}
+
+function eventOut(ev, admin) {
+  return {
+    id: ev.id,
+    title: ev.title,
+    type: ev.type,
+    date: ev.date,
+    startTime: ev.startTime,
+    endTime: ev.endTime,
+    location: ev.location,
+    description: ev.description,
+    createdBy: ev.createdBy,
+    createdAt: ev.createdAt,
+    signups: ev.signups.map((s) => signupOut(s, admin)),
+  };
+}
+
+function commentOut(c) {
+  return { id: c.id, name: c.name, text: c.text, createdAt: c.createdAt };
+}
+
+function calendarOut(admin) {
+  const events = db.events
+    .map((ev) => eventOut(ev, admin))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
+  const comments = db.comments
+    .slice()
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, COMMENT_LIST_LIMIT)
+    .map(commentOut);
+  return { events, comments, types: EVENT_TYPES, isAdmin: admin };
+}
+
 // ---------- Route handlers ----------
 
-async function register(req, res) {
-  const body = await readJson(req);
-  const name = text(body.name);
-  const email = text(body.email).toLowerCase();
-  const password = typeof body.password === 'string' ? body.password : '';
-
-  if (!name) throw bad('Please enter your name.');
-  if (name.length > 80) throw bad('Name must be 80 characters or fewer.');
-  if (!EMAIL_RE.test(email) || email.length > 254) throw bad('Please enter a valid email address.');
-  if (password.length < 8 || password.length > 200) {
-    throw bad('Password must be between 8 and 200 characters.');
+async function adminLogin(req, res) {
+  if (!ADMIN_PASSWORD) {
+    throw new HttpError(503, 'Organizer sign-in is not set up yet. The site administrator needs to set ADMIN_PASSWORD.');
+  }
+  const ip = clientIp(req);
+  const now = Date.now();
+  const failures = loginFailures.get(ip);
+  if (failures && failures.count >= LOGIN_MAX_FAILURES && failures.reset > now) {
+    throw new HttpError(429, 'Too many wrong attempts. Please wait 15 minutes and try again.');
   }
 
-  // Hash first, then check and insert with no await in between, so two
-  // concurrent sign-ups cannot both claim the same email.
-  const passwordHash = await hashPassword(password);
-  if (db.users.some((u) => u.email === email)) {
-    throw new HttpError(409, 'An account with that email already exists. Try signing in.');
-  }
-  const user = {
-    id: crypto.randomUUID(),
-    name,
-    email,
-    passwordHash,
-    createdAt: new Date().toISOString(),
-  };
-  db.users.push(user);
-  const token = createSession(user.id);
-  await save();
-  send(res, 201, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(token) });
-}
-
-async function login(req, res) {
   const body = await readJson(req);
-  const email = text(body.email).toLowerCase();
-  const password = typeof body.password === 'string' ? body.password : '';
+  const given = typeof body.password === 'string' ? body.password : '';
+  if (!crypto.timingSafeEqual(sha256(given), sha256(ADMIN_PASSWORD))) {
+    const entry = loginFailures.get(ip);
+    if (!entry || entry.reset < now) loginFailures.set(ip, { count: 1, reset: now + LOGIN_WINDOW_MS });
+    else entry.count += 1;
+    throw new HttpError(401, 'That password is not correct.');
+  }
 
-  const user = db.users.find((u) => u.email === email);
-  const ok = user && (await verifyPassword(password, user.passwordHash));
-  if (!ok) throw new HttpError(401, 'Email or password is incorrect.');
-
-  const token = createSession(user.id);
+  loginFailures.delete(ip);
+  const token = crypto.randomBytes(32).toString('hex');
+  db.sessions[token] = { expiresAt: Date.now() + SESSION_TTL_MS };
   await save();
-  send(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(token) });
+  send(res, 200, { isAdmin: true }, { 'Set-Cookie': sessionCookie(token) });
 }
 
-async function logout(req, res) {
+async function adminLogout(req, res) {
   const token = parseCookies(req.headers.cookie).sid;
   if (token && Object.hasOwn(db.sessions, token)) {
     delete db.sessions[token];
     await save();
   }
-  send(res, 200, { ok: true }, { 'Set-Cookie': clearCookie() });
+  send(res, 200, { isAdmin: false }, { 'Set-Cookie': clearCookie() });
 }
 
-function listEvents(res) {
-  const events = db.events
-    .map(eventOut)
-    .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''));
-  const comments = db.comments
-    .map(commentOut)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, COMMENT_LIST_LIMIT);
-  send(res, 200, { events, categories: CATEGORIES, comments });
-}
-
-function commentOut(c) {
-  return {
-    id: c.id,
-    text: c.text,
-    createdAt: c.createdAt,
-    authorId: c.authorId,
-    authorName: nameById(c.authorId),
-  };
-}
-
-async function createComment(req, res, user) {
-  const body = await readJson(req);
-  const content = text(body.text);
-  if (!content) throw bad('Please write a comment before posting.');
-  if (content.length > COMMENT_MAX_LENGTH) {
-    throw bad(`Comments must be ${COMMENT_MAX_LENGTH} characters or fewer.`);
-  }
-  const comment = {
-    id: crypto.randomUUID(),
-    text: content,
-    authorId: user.id,
-    createdAt: new Date().toISOString(),
-  };
-  db.comments.push(comment);
-  await save();
-  send(res, 201, { comment: commentOut(comment) });
-}
-
-async function deleteComment(res, user, id) {
-  const idx = db.comments.findIndex((c) => c.id === id);
-  if (idx === -1) throw new HttpError(404, 'That comment no longer exists.');
-  if (db.comments[idx].authorId !== user.id) {
-    throw new HttpError(403, 'You can only delete your own comments.');
-  }
-  db.comments.splice(idx, 1);
-  await save();
-  send(res, 200, { ok: true });
-}
-
-async function createEvent(req, res, user) {
+async function createEvent(req, res) {
   const input = cleanEvent(await readJson(req));
   const now = new Date().toISOString();
-  const ev = {
-    id: crypto.randomUUID(),
-    ...input,
-    createdById: user.id,
-    createdAt: now,
-    updatedById: user.id,
-    updatedAt: now,
-  };
+  const ev = { id: crypto.randomUUID(), ...input, createdAt: now, signups: [] };
   db.events.push(ev);
   await save();
-  send(res, 201, { event: eventOut(ev) });
+  send(res, 201, { ok: true });
 }
 
-async function updateEvent(req, res, user, id) {
-  const ev = findEvent(id);
-  const input = cleanEvent(await readJson(req));
-  // Collaborative: any signed-in member can edit any event.
-  Object.assign(ev, input, { updatedById: user.id, updatedAt: new Date().toISOString() });
+async function createSignup(req, res, eventId) {
+  const ev = findEvent(eventId);
+  const body = await readJson(req);
+  rejectSpam(body);
+  const name = requireText(body.name, 'Please enter your name to sign up.', LIMITS.name);
+  const signup = {
+    id: crypto.randomUUID(),
+    name,
+    email: optionalEmail(body.email),
+    phone: optionalPhone(body.phone),
+    createdAt: new Date().toISOString(),
+  };
+  ev.signups.push(signup);
   await save();
-  send(res, 200, { event: eventOut(ev) });
+  send(res, 201, { ok: true });
+}
+
+async function createComment(req, res) {
+  const body = await readJson(req);
+  rejectSpam(body);
+  const name = requireText(body.name, 'Please enter your name.', LIMITS.name);
+  const content = requireText(body.text, 'Please write a comment before posting.', LIMITS.comment);
+  const comment = { id: crypto.randomUUID(), name, text: content, createdAt: new Date().toISOString() };
+  db.comments.push(comment);
+  await save();
+  send(res, 201, { ok: true });
 }
 
 async function deleteEvent(res, id) {
   const idx = db.events.findIndex((e) => e.id === id);
-  if (idx === -1) throw new HttpError(404, 'That event no longer exists. Refresh to see the latest.');
+  if (idx === -1) throw new HttpError(404, 'That event no longer exists.');
   db.events.splice(idx, 1);
+  await save();
+  send(res, 200, { ok: true });
+}
+
+async function deleteSignup(res, eventId, signupId) {
+  const ev = findEvent(eventId);
+  const idx = ev.signups.findIndex((s) => s.id === signupId);
+  if (idx === -1) throw new HttpError(404, 'That sign-up no longer exists.');
+  ev.signups.splice(idx, 1);
+  await save();
+  send(res, 200, { ok: true });
+}
+
+async function deleteComment(res, id) {
+  const idx = db.comments.findIndex((c) => c.id === id);
+  if (idx === -1) throw new HttpError(404, 'That comment no longer exists.');
+  db.comments.splice(idx, 1);
   await save();
   send(res, 200, { ok: true });
 }
@@ -385,29 +408,37 @@ async function handleApi(req, res, url) {
   const { pathname } = url;
   const route = `${req.method} ${pathname}`;
 
-  if (route === 'POST /api/register') return register(req, res);
-  if (route === 'POST /api/login') return login(req, res);
-  if (route === 'POST /api/logout') return logout(req, res);
-  if (route === 'GET /api/me') {
-    const user = requireUser(req);
-    return send(res, 200, { user: publicUser(user) });
+  if (route === 'GET /api/calendar') return send(res, 200, calendarOut(isAdmin(req)));
+
+  if (req.method !== 'GET' && writeRateLimited(req)) {
+    throw new HttpError(429, 'Too many requests. Please wait a minute and try again.');
   }
 
-  const user = requireUser(req);
+  if (route === 'POST /api/admin/login') return adminLogin(req, res);
+  if (route === 'POST /api/admin/logout') return adminLogout(req, res);
+  if (route === 'POST /api/events') return createEvent(req, res);
+  if (route === 'POST /api/comments') return createComment(req, res);
 
-  if (route === 'GET /api/events') return listEvents(res);
-  if (route === 'POST /api/events') return createEvent(req, res, user);
+  let m = pathname.match(/^\/api\/events\/([\w-]+)\/signups$/);
+  if (m && req.method === 'POST') return createSignup(req, res, m[1]);
 
-  const match = pathname.match(/^\/api\/events\/([\w-]+)$/);
-  if (match) {
-    const id = match[1];
-    if (req.method === 'PUT') return updateEvent(req, res, user, id);
-    if (req.method === 'DELETE') return deleteEvent(res, id);
+  m = pathname.match(/^\/api\/events\/([\w-]+)\/signups\/([\w-]+)$/);
+  if (m && req.method === 'DELETE') {
+    requireAdmin(req);
+    return deleteSignup(res, m[1], m[2]);
   }
 
-  if (route === 'POST /api/comments') return createComment(req, res, user);
-  const commentMatch = pathname.match(/^\/api\/comments\/([\w-]+)$/);
-  if (commentMatch && req.method === 'DELETE') return deleteComment(res, user, commentMatch[1]);
+  m = pathname.match(/^\/api\/events\/([\w-]+)$/);
+  if (m && req.method === 'DELETE') {
+    requireAdmin(req);
+    return deleteEvent(res, m[1]);
+  }
+
+  m = pathname.match(/^\/api\/comments\/([\w-]+)$/);
+  if (m && req.method === 'DELETE') {
+    requireAdmin(req);
+    return deleteComment(res, m[1]);
+  }
 
   throw new HttpError(404, 'Not found.');
 }
@@ -470,9 +501,12 @@ const server = http.createServer(async (req, res) => {
 });
 
 if (require.main === module) {
+  if (!ADMIN_PASSWORD) {
+    console.warn('ADMIN_PASSWORD is not set: organizer sign-in will be unavailable.');
+  }
   server.listen(PORT, () => {
-    console.log(`Parish planning calendar running at http://localhost:${PORT}`);
+    console.log(`Community master calendar running at http://localhost:${PORT}`);
   });
 }
 
-module.exports = { server, CATEGORIES };
+module.exports = { server, EVENT_TYPES };

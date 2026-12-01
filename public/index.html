@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Parish Planning Calendar</title>
+  <title>Community Master Calendar</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -14,88 +14,72 @@
     <div class="brand">
       <span class="cross" aria-hidden="true">✠</span>
       <div>
-        <h1>Parish Planning Calendar</h1>
-        <p class="tagline">Planning our life together, one day at a time</p>
+        <h1>Community Master Calendar</h1>
+        <p class="tagline">Add an event, sign up to help, and share a word with everyone</p>
       </div>
     </div>
-    <div id="user-bar" hidden>
-      <span id="user-name"></span>
-      <button id="logout-btn" class="btn ghost" type="button">Sign out</button>
-    </div>
+    <button id="admin-toggle" class="btn ghost" type="button">Organizer sign in</button>
   </header>
 
   <main>
-    <section id="auth-view" class="card auth-card" hidden>
-      <div class="tabs" role="tablist">
-        <button id="tab-login" class="tab active" role="tab" aria-selected="true" type="button">Sign in</button>
-        <button id="tab-register" class="tab" role="tab" aria-selected="false" type="button">Create account</button>
+    <div class="toolbar">
+      <div class="month-nav">
+        <button id="prev-month" class="btn ghost" type="button" aria-label="Previous month">‹</button>
+        <h2 id="month-label"></h2>
+        <button id="next-month" class="btn ghost" type="button" aria-label="Next month">›</button>
+        <button id="today-btn" class="btn ghost" type="button">Today</button>
       </div>
-      <form id="auth-form" novalidate>
-        <label id="name-field" class="field" hidden>
-          Full name
-          <input id="auth-name" name="name" autocomplete="name" maxlength="80">
-        </label>
-        <label class="field">
-          Email
-          <input id="auth-email" name="email" type="email" autocomplete="email" required maxlength="254">
-        </label>
-        <label class="field">
-          Password
-          <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="200">
-        </label>
-        <p id="auth-error" class="error" role="alert"></p>
-        <button id="auth-submit" class="btn primary" type="submit">Sign in</button>
-      </form>
-    </section>
+      <div class="toolbar-right">
+        <span id="sync-status" class="sync" aria-live="polite"></span>
+        <button id="add-btn" class="btn primary" type="button">+ Add event</button>
+      </div>
+    </div>
 
-    <section id="calendar-view" hidden>
-      <div class="toolbar">
-        <div class="month-nav">
-          <button id="prev-month" class="btn ghost" type="button" aria-label="Previous month">‹</button>
-          <h2 id="month-label"></h2>
-          <button id="next-month" class="btn ghost" type="button" aria-label="Next month">›</button>
-          <button id="today-btn" class="btn ghost" type="button">Today</button>
-        </div>
-        <div class="toolbar-right">
-          <span id="sync-status" class="sync" aria-live="polite"></span>
-          <button id="add-btn" class="btn primary" type="button">+ Add event</button>
-        </div>
+    <div id="filters" class="filters" role="group" aria-label="Filter by event type"></div>
+
+    <div class="layout">
+      <div class="card">
+        <div id="month-grid" class="grid"></div>
       </div>
 
-      <div id="filters" class="filters" role="group" aria-label="Filter by category"></div>
+      <aside class="card">
+        <h3 id="day-heading"></h3>
+        <ul id="day-events" class="event-list"></ul>
 
-      <div class="layout">
-        <div class="card">
-          <div id="month-grid" class="grid"></div>
-        </div>
-        <aside class="card">
-          <h3 id="day-heading"></h3>
-          <ul id="day-events" class="event-list"></ul>
-          <h3>Coming up</h3>
-          <ul id="upcoming" class="event-list"></ul>
+        <h3>Coming up</h3>
+        <ul id="upcoming" class="event-list"></ul>
 
-          <h3>Community comments</h3>
-          <form id="comment-form" class="comment-form">
-            <label class="field">
-              <textarea id="comment-input" rows="2" maxlength="500" required placeholder="Share an idea, question or prayer request…"></textarea>
-            </label>
-            <div class="comment-actions">
-              <span id="comment-error" class="error" role="alert"></span>
-              <button id="comment-submit" class="btn primary" type="submit">Post</button>
-            </div>
-          </form>
-          <ul id="comments" class="comment-list"></ul>
-        </aside>
-      </div>
-    </section>
+        <h3>Comments</h3>
+        <form id="comment-form" class="comment-form">
+          <label class="field">
+            Your name
+            <input id="cm-name" maxlength="80" required autocomplete="name">
+          </label>
+          <label class="field">
+            <textarea id="cm-text" rows="2" maxlength="500" required placeholder="Share an idea, question or need…"></textarea>
+          </label>
+          <input id="cm-website" class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <div class="comment-actions">
+            <span id="comment-error" class="error" role="alert"></span>
+            <button id="comment-submit" class="btn primary" type="submit">Post</button>
+          </div>
+        </form>
+        <ul id="comments" class="comment-list"></ul>
+      </aside>
+    </div>
   </main>
 
-  <dialog id="event-dialog" aria-labelledby="dialog-title">
+  <!-- Add an event -->
+  <dialog id="add-dialog" aria-labelledby="add-title">
     <form id="event-form" class="dialog-form">
-      <h3 id="dialog-title">New event</h3>
-      <p id="ev-meta" class="meta"></p>
+      <h3 id="add-title">Add an event</h3>
+      <p class="meta">Anyone can add an event. Your name will be shown as who added it.</p>
       <label class="field">
-        Title
+        Your name
+        <input id="ev-name" required maxlength="80" autocomplete="name">
+      </label>
+      <label class="field">
+        Event title
         <input id="ev-title" required maxlength="120">
       </label>
       <div class="row">
@@ -104,8 +88,8 @@
           <input id="ev-date" type="date" required>
         </label>
         <label class="field">
-          Category
-          <select id="ev-category" required></select>
+          Event type
+          <select id="ev-type" required></select>
         </label>
       </div>
       <div class="row">
@@ -120,18 +104,80 @@
       </div>
       <label class="field">
         Location
-        <input id="ev-location" maxlength="200" placeholder="e.g. Parish Hall">
+        <input id="ev-location" maxlength="200" placeholder="e.g. Community Hall">
       </label>
       <label class="field">
         Details
-        <textarea id="ev-description" maxlength="2000" rows="4"></textarea>
+        <textarea id="ev-description" maxlength="2000" rows="3"></textarea>
       </label>
+      <input id="ev-website" class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
       <p id="ev-error" class="error" role="alert"></p>
       <div class="dialog-actions">
-        <button id="ev-delete" class="btn danger" type="button" hidden>Delete</button>
         <span class="spacer"></span>
         <button id="ev-cancel" class="btn ghost" type="button">Cancel</button>
-        <button id="ev-save" class="btn primary" type="submit">Save event</button>
+        <button id="ev-save" class="btn primary" type="submit">Add event</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Event details and sign-up -->
+  <dialog id="detail-dialog" aria-labelledby="detail-title">
+    <div class="dialog-form">
+      <span id="detail-type" class="tag"></span>
+      <h3 id="detail-title"></h3>
+      <p id="detail-meta" class="meta"></p>
+      <p id="detail-by" class="meta"></p>
+      <p id="detail-desc" class="detail-desc"></p>
+
+      <h4 id="detail-count-heading">Who's signing up</h4>
+      <ul id="detail-signups" class="signup-list"></ul>
+
+      <hr>
+
+      <form id="signup-form">
+        <h4>Sign up for this event</h4>
+        <p class="meta">Email and phone are only visible to the organizers, and only used to contact you about this event.</p>
+        <label class="field">
+          Your name
+          <input id="su-name" required maxlength="80" autocomplete="name">
+        </label>
+        <div class="row">
+          <label class="field">
+            Email <span class="optional">(optional)</span>
+            <input id="su-email" type="email" maxlength="254" autocomplete="email">
+          </label>
+          <label class="field">
+            Phone <span class="optional">(optional)</span>
+            <input id="su-phone" type="tel" maxlength="20" autocomplete="tel">
+          </label>
+        </div>
+        <input id="su-website" class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <p id="su-thanks" class="success" role="status"></p>
+        <p id="su-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="detail-delete" class="btn danger" type="button" hidden>Delete event</button>
+          <span class="spacer"></span>
+          <button id="detail-close" class="btn ghost" type="button">Close</button>
+          <button id="su-submit" class="btn primary" type="submit">Sign up</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Organizer sign-in -->
+  <dialog id="admin-dialog" aria-labelledby="admin-title">
+    <form id="admin-form" class="dialog-form">
+      <h3 id="admin-title">Organizer sign in</h3>
+      <p class="meta">Organizers can remove events, sign-ups and comments, and see contact details.</p>
+      <label class="field">
+        Password
+        <input id="admin-password" type="password" required autocomplete="current-password">
+      </label>
+      <p id="admin-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="admin-cancel" class="btn ghost" type="button">Cancel</button>
+        <button id="admin-submit" class="btn primary" type="submit">Sign in</button>
       </div>
     </form>
   </dialog>

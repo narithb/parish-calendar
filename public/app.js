@@ -2,24 +2,24 @@
   'use strict';
 
   const REFRESH_MS = 30000;
+  const STORE_KEYS = { name: 'calendar.name', email: 'calendar.email', phone: 'calendar.phone' };
 
   const state = {
-    user: null,
+    isAdmin: false,
     events: [],
-    categories: [],
+    types: [],
     comments: [],
     month: startOfMonth(new Date()),
     selected: ymd(new Date()),
     filter: 'All',
-    editingId: null,
-    authMode: 'login',
+    detailId: null,
   };
 
   // ---------- DOM & date helpers ----------
 
   const $ = (sel) => document.querySelector(sel);
 
-  // el('div', { class: 'x' }, 'text', childNode, [moreNodes])  — text is always inserted as text, never HTML.
+  // el('div', { class: 'x' }, 'text', childNode, [moreNodes]) — text is always inserted as text, never as HTML.
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs || {})) {
@@ -64,6 +64,21 @@
     return fmtClock(ev.startTime) + (ev.endTime ? ` – ${fmtClock(ev.endTime)}` : '');
   }
 
+  function remember(key, value) {
+    try {
+      localStorage.setItem(STORE_KEYS[key], value);
+    } catch {
+      /* private browsing may block storage; that's fine */
+    }
+  }
+  function recall(key) {
+    try {
+      return localStorage.getItem(STORE_KEYS[key]) || '';
+    } catch {
+      return '';
+    }
+  }
+
   async function api(method, url, body) {
     const res = await fetch(url, {
       method,
@@ -79,112 +94,43 @@
   }
 
   function visibleEvents() {
-    return state.filter === 'All' ? state.events : state.events.filter((e) => e.category === state.filter);
+    return state.filter === 'All' ? state.events : state.events.filter((e) => e.type === state.filter);
   }
   function eventsOn(date) {
     return visibleEvents().filter((e) => e.date === date);
   }
 
-  // ---------- Auth ----------
+  // ---------- Loading & live updates ----------
 
-  function showAuth() {
-    stopPolling();
-    state.user = null;
-    state.events = [];
-    state.comments = [];
-    $('#auth-view').hidden = false;
-    $('#calendar-view').hidden = true;
-    $('#user-bar').hidden = true;
-  }
-
-  function showApp() {
-    $('#auth-view').hidden = true;
-    $('#calendar-view').hidden = false;
-    $('#user-bar').hidden = false;
-    $('#user-name').textContent = `Signed in as ${state.user.name}`;
-    startPolling();
-  }
-
-  function setAuthMode(mode) {
-    state.authMode = mode;
-    const register = mode === 'register';
-    $('#tab-login').classList.toggle('active', !register);
-    $('#tab-login').setAttribute('aria-selected', String(!register));
-    $('#tab-register').classList.toggle('active', register);
-    $('#tab-register').setAttribute('aria-selected', String(register));
-    $('#name-field').hidden = !register;
-    $('#auth-name').required = register;
-    $('#auth-password').autocomplete = register ? 'new-password' : 'current-password';
-    $('#auth-submit').textContent = register ? 'Create account' : 'Sign in';
-    $('#auth-error').textContent = '';
-  }
-
-  $('#tab-login').addEventListener('click', () => setAuthMode('login'));
-  $('#tab-register').addEventListener('click', () => setAuthMode('register'));
-
-  $('#auth-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const register = state.authMode === 'register';
-    const payload = { email: $('#auth-email').value, password: $('#auth-password').value };
-    if (register) payload.name = $('#auth-name').value;
-
-    const submit = $('#auth-submit');
-    submit.disabled = true;
-    $('#auth-error').textContent = '';
-    try {
-      const { user } = await api('POST', register ? '/api/register' : '/api/login', payload);
-      state.user = user;
-      $('#auth-password').value = '';
-      await loadEvents();
-      showApp();
-    } catch (err) {
-      $('#auth-error').textContent = err.message;
-    } finally {
-      submit.disabled = false;
-    }
-  });
-
-  $('#logout-btn').addEventListener('click', async () => {
-    try {
-      await api('POST', '/api/logout');
-    } finally {
-      showAuth();
-    }
-  });
-
-  // ---------- Data & live updates ----------
-
-  async function loadEvents() {
-    const data = await api('GET', '/api/events');
+  async function loadCalendar() {
+    const data = await api('GET', '/api/calendar');
     state.events = data.events;
-    state.categories = data.categories;
-    state.comments = data.comments || [];
-    render();
+    state.types = data.types;
+    state.comments = data.comments;
+    state.isAdmin = data.isAdmin;
+    document.body.classList.toggle('is-admin', state.isAdmin);
+    renderAll();
+    // Keep an open event dialog in step with the latest sign-ups.
+    if ($('#detail-dialog').open) renderDetail();
     $('#sync-status').textContent = `Live · updated ${new Date().toLocaleTimeString([], {
       hour: 'numeric',
       minute: '2-digit',
     })}`;
   }
 
-  // Other members' changes appear automatically: refresh every 30 s and when the tab regains focus.
+  // Other people's changes appear automatically: refresh every 30 s and when the tab regains focus.
   let pollTimer = null;
   function startPolling() {
-    stopPolling();
+    clearInterval(pollTimer);
     pollTimer = setInterval(() => {
       if (!document.hidden) refreshQuietly();
     }, REFRESH_MS);
   }
-  function stopPolling() {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
   async function refreshQuietly() {
-    if (!state.user) return;
     try {
-      await loadEvents();
-    } catch (err) {
-      if (err.status === 401) showAuth();
-      else $('#sync-status').textContent = 'Offline – retrying';
+      await loadCalendar();
+    } catch {
+      $('#sync-status').textContent = 'Offline – retrying';
     }
   }
   document.addEventListener('visibilitychange', () => {
@@ -193,7 +139,8 @@
 
   // ---------- Rendering ----------
 
-  function render() {
+  function renderAll() {
+    $('#admin-toggle').textContent = state.isAdmin ? 'Organizer sign out' : 'Organizer sign in';
     renderFilters();
     renderMonth();
     renderDay();
@@ -201,53 +148,23 @@
     renderComments();
   }
 
-  function renderComments() {
-    const list = $('#comments');
-    list.replaceChildren();
-    if (!state.comments.length) {
-      list.append(el('li', { class: 'empty' }, 'No comments yet. Start the conversation.'));
-      return;
-    }
-    for (const c of state.comments) {
-      const mine = c.authorId === state.user?.id;
-      const posted = new Date(c.createdAt).toLocaleString([], {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
-      list.append(
-        el(
-          'li',
-          { class: 'comment' },
-          el('div', { class: 'comment-head' },
-            el('span', { class: 'comment-author' }, c.authorName),
-            el('span', {}, posted),
-          ),
-          el('p', {}, c.text),
-          mine ? el('button', { type: 'button', class: 'comment-delete', 'data-id': c.id }, 'Delete') : null,
-        ),
-      );
-    }
-  }
-
   function renderFilters() {
     const bar = $('#filters');
     bar.replaceChildren();
-    for (const cat of ['All', ...state.categories]) {
-      const count = cat === 'All'
+    for (const type of ['All', ...state.types]) {
+      const count = type === 'All'
         ? state.events.length
-        : state.events.filter((e) => e.category === cat).length;
+        : state.events.filter((e) => e.type === type).length;
       bar.append(
         el(
           'button',
           {
             type: 'button',
-            class: 'chip' + (state.filter === cat ? ' active' : ''),
-            'data-cat': cat === 'All' ? null : cat,
-            'aria-pressed': String(state.filter === cat),
+            class: 'chip' + (state.filter === type ? ' active' : ''),
+            'data-cat': type === 'All' ? null : type,
+            'aria-pressed': String(state.filter === type),
           },
-          cat,
+          type,
           el('span', { class: 'count' }, count),
         ),
       );
@@ -290,7 +207,7 @@
           },
           el('span', { class: 'num' }, d.getDate()),
           dayEvents.slice(0, 3).map((ev) =>
-            el('span', { class: 'pill', 'data-cat': ev.category, title: ev.title }, ev.title),
+            el('span', { class: 'pill', 'data-cat': ev.type, title: ev.title }, ev.title),
           ),
           dayEvents.length > 3 ? el('span', { class: 'more' }, `+${dayEvents.length - 3} more`) : null,
         ),
@@ -299,9 +216,10 @@
   }
 
   function eventItem(ev, showDate) {
+    const signed = ev.signups.length;
     return el(
       'li',
-      { class: 'event', 'data-cat': ev.category },
+      { class: 'event', 'data-cat': ev.type },
       el(
         'button',
         { type: 'button', class: 'event-btn', 'data-id': ev.id },
@@ -311,7 +229,8 @@
         el('span', { class: 'event-time' }, timeLabel(ev)),
         el('span', { class: 'event-title' }, ev.title),
         ev.location ? el('span', { class: 'event-meta' }, `📍 ${ev.location}`) : null,
-        el('span', { class: 'event-tag' }, ev.category),
+        el('span', { class: 'event-meta' }, `${signed} signed up`),
+        el('span', { class: 'event-tag' }, ev.type),
       ),
     );
   }
@@ -338,13 +257,44 @@
     items.forEach((ev) => list.append(eventItem(ev, true)));
   }
 
-  // ---------- Filters, navigation, selection ----------
+  function renderComments() {
+    const list = $('#comments');
+    list.replaceChildren();
+    if (!state.comments.length) {
+      list.append(el('li', { class: 'empty' }, 'No comments yet. Start the conversation.'));
+      return;
+    }
+    for (const c of state.comments) {
+      const posted = new Date(c.createdAt).toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      list.append(
+        el(
+          'li',
+          { class: 'comment' },
+          el('div', { class: 'comment-head' },
+            el('span', { class: 'comment-author' }, c.name),
+            el('span', {}, posted),
+          ),
+          el('p', {}, c.text),
+          state.isAdmin
+            ? el('button', { type: 'button', class: 'comment-delete', 'data-comment-id': c.id }, 'Delete')
+            : null,
+        ),
+      );
+    }
+  }
+
+  // ---------- Month navigation, filters & selection ----------
 
   $('#filters').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
     state.filter = chip.dataset.cat ?? 'All';
-    render();
+    renderAll();
   });
 
   $('#month-grid').addEventListener('click', (e) => {
@@ -352,92 +302,73 @@
     if (!cell) return;
     state.selected = cell.dataset.date;
     if (cell.classList.contains('muted')) state.month = startOfMonth(fromYmd(state.selected));
-    render();
+    renderAll();
   });
 
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('.event-btn');
-    if (btn) openEditDialog(btn.dataset.id);
+    if (btn) openDetail(btn.dataset.id);
   });
 
   $('#prev-month').addEventListener('click', () => {
     state.month = new Date(state.month.getFullYear(), state.month.getMonth() - 1, 1);
-    render();
+    renderAll();
   });
   $('#next-month').addEventListener('click', () => {
     state.month = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 1);
-    render();
+    renderAll();
   });
   $('#today-btn').addEventListener('click', () => {
     const now = new Date();
     state.month = startOfMonth(now);
     state.selected = ymd(now);
-    render();
+    renderAll();
   });
 
-  // ---------- Event dialog ----------
+  // ---------- Add an event ----------
 
-  function fillCategorySelect(selected) {
-    const select = $('#ev-category');
-    select.replaceChildren(...state.categories.map((c) => el('option', { value: c }, c)));
-    select.value = selected;
-  }
-
-  function openDialog(ev) {
-    state.editingId = ev ? ev.id : null;
-    $('#dialog-title').textContent = ev ? 'Edit event' : 'New event';
-    $('#ev-meta').textContent = ev
-      ? `Last updated by ${ev.updatedByName} · ${new Date(ev.updatedAt).toLocaleString()}`
-      : 'Visible to every member of the calendar.';
-    $('#ev-title').value = ev?.title || '';
-    $('#ev-date').value = ev?.date || state.selected;
-    $('#ev-start').value = ev?.startTime || '';
-    $('#ev-end').value = ev?.endTime || '';
-    $('#ev-location').value = ev?.location || '';
-    $('#ev-description').value = ev?.description || '';
-    fillCategorySelect(ev?.category || 'Ministry');
+  function openAddDialog() {
+    $('#ev-name').value = recall('name');
+    $('#ev-title').value = '';
+    $('#ev-date').value = state.selected;
+    $('#ev-type').replaceChildren(...state.types.map((t) => el('option', { value: t }, t)));
+    $('#ev-type').value = 'Social';
+    $('#ev-start').value = '';
+    $('#ev-end').value = '';
+    $('#ev-location').value = '';
+    $('#ev-description').value = '';
+    $('#ev-website').value = '';
     $('#ev-error').textContent = '';
-    $('#ev-delete').hidden = !ev;
-    $('#event-dialog').showModal();
+    $('#add-dialog').showModal();
     $('#ev-title').focus();
   }
 
-  function openEditDialog(id) {
-    const ev = state.events.find((e) => e.id === id);
-    if (!ev) {
-      $('#sync-status').textContent = 'That event was removed. Refreshing…';
-      refreshQuietly();
-      return;
-    }
-    openDialog(ev);
-  }
-
-  $('#add-btn').addEventListener('click', () => openDialog(null));
-  $('#ev-cancel').addEventListener('click', () => $('#event-dialog').close());
+  $('#add-btn').addEventListener('click', openAddDialog);
+  $('#ev-cancel').addEventListener('click', () => $('#add-dialog').close());
 
   $('#event-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const payload = {
+      name: $('#ev-name').value,
       title: $('#ev-title').value,
+      type: $('#ev-type').value,
       date: $('#ev-date').value,
       startTime: $('#ev-start').value,
       endTime: $('#ev-end').value,
-      category: $('#ev-category').value,
       location: $('#ev-location').value,
       description: $('#ev-description').value,
+      website: $('#ev-website').value,
     };
-
     const save = $('#ev-save');
     save.disabled = true;
     $('#ev-error').textContent = '';
     try {
-      if (state.editingId) await api('PUT', `/api/events/${state.editingId}`, payload);
-      else await api('POST', '/api/events', payload);
-
-      $('#event-dialog').close();
+      await api('POST', '/api/events', payload);
+      remember('name', payload.name.trim());
+      $('#add-dialog').close();
       state.selected = payload.date;
       state.month = startOfMonth(fromYmd(payload.date));
-      await loadEvents();
+      await loadCalendar();
     } catch (err) {
       $('#ev-error').textContent = err.message;
     } finally {
@@ -445,30 +376,129 @@
     }
   });
 
-  $('#ev-delete').addEventListener('click', async () => {
-    if (!state.editingId) return;
-    if (!confirm('Delete this event for everyone? This cannot be undone.')) return;
+  // ---------- Event details & sign-up ----------
+
+  function openDetail(id) {
+    state.detailId = id;
+    $('#su-error').textContent = '';
+    $('#su-thanks').textContent = '';
+    $('#su-name').value = recall('name');
+    $('#su-email').value = recall('email');
+    $('#su-phone').value = recall('phone');
+    $('#su-website').value = '';
+    renderDetail();
+    $('#detail-dialog').showModal();
+  }
+
+  function renderDetail() {
+    const ev = state.events.find((e) => e.id === state.detailId);
+    if (!ev) {
+      $('#detail-dialog').close();
+      refreshQuietly();
+      return;
+    }
+    const type = $('#detail-type');
+    type.textContent = ev.type;
+    type.dataset.cat = ev.type;
+    $('#detail-title').textContent = ev.title;
+    $('#detail-meta').textContent = [fmtLong(ev.date), timeLabel(ev), ev.location && `📍 ${ev.location}`]
+      .filter(Boolean)
+      .join(' · ');
+    $('#detail-by').textContent = `Added by ${ev.createdBy}`;
+    $('#detail-desc').textContent = ev.description || '';
+    $('#detail-count-heading').textContent = `Who's signing up (${ev.signups.length})`;
+    $('#detail-delete').hidden = !state.isAdmin;
+
+    const list = $('#detail-signups');
+    list.replaceChildren();
+    if (!ev.signups.length) {
+      list.append(el('li', { class: 'empty' }, 'No one has signed up yet. Be the first!'));
+    }
+    for (const s of ev.signups) {
+      const contact = [s.email, s.phone].filter(Boolean).join(' · ');
+      list.append(
+        el(
+          'li',
+          { class: 'signup' },
+          el('span', { class: 'signup-name' }, s.name),
+          state.isAdmin ? el('span', { class: 'signup-contact' }, contact || 'no contact given') : null,
+          state.isAdmin
+            ? el('button', { type: 'button', class: 'comment-delete', 'data-signup-id': s.id }, 'Remove')
+            : null,
+        ),
+      );
+    }
+  }
+
+  $('#detail-close').addEventListener('click', () => $('#detail-dialog').close());
+
+  $('#signup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('#su-name').value.trim();
+    const email = $('#su-email').value.trim();
+    const phone = $('#su-phone').value.trim();
+    const submit = $('#su-submit');
+    submit.disabled = true;
+    $('#su-error').textContent = '';
+    $('#su-thanks').textContent = '';
     try {
-      await api('DELETE', `/api/events/${state.editingId}`);
-      $('#event-dialog').close();
-      await loadEvents();
+      await api('POST', `/api/events/${state.detailId}/signups`, {
+        name,
+        email,
+        phone,
+        website: $('#su-website').value,
+      });
+      remember('name', name);
+      remember('email', email);
+      remember('phone', phone);
+      $('#su-thanks').textContent = `Thank you, ${name}! You're on the list.`;
+      await loadCalendar();
     } catch (err) {
-      $('#ev-error').textContent = err.message;
+      $('#su-error').textContent = err.message;
+    } finally {
+      submit.disabled = false;
     }
   });
 
-  // ---------- Community comments ----------
+  $('#detail-signups').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-signup-id]');
+    if (!btn || !confirm('Remove this sign-up?')) return;
+    try {
+      await api('DELETE', `/api/events/${state.detailId}/signups/${btn.dataset.signupId}`);
+      await loadCalendar();
+    } catch (err) {
+      $('#su-error').textContent = err.message;
+    }
+  });
+
+  $('#detail-delete').addEventListener('click', async () => {
+    if (!confirm('Delete this event and its sign-up list for everyone? This cannot be undone.')) return;
+    try {
+      await api('DELETE', `/api/events/${state.detailId}`);
+      $('#detail-dialog').close();
+      await loadCalendar();
+    } catch (err) {
+      $('#su-error').textContent = err.message;
+    }
+  });
+
+  // ---------- Comments ----------
 
   $('#comment-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const input = $('#comment-input');
+    const name = $('#cm-name').value.trim();
     const submit = $('#comment-submit');
     submit.disabled = true;
     $('#comment-error').textContent = '';
     try {
-      await api('POST', '/api/comments', { text: input.value });
-      input.value = '';
-      await loadEvents();
+      await api('POST', '/api/comments', {
+        name,
+        text: $('#cm-text').value,
+        website: $('#cm-website').value,
+      });
+      remember('name', name);
+      $('#cm-text').value = '';
+      await loadCalendar();
     } catch (err) {
       $('#comment-error').textContent = err.message;
     } finally {
@@ -476,30 +506,64 @@
     }
   });
 
+  $('#cm-name').value = recall('name');
+
   $('#comments').addEventListener('click', async (e) => {
-    const btn = e.target.closest('.comment-delete');
-    if (!btn || !confirm('Delete your comment?')) return;
+    const btn = e.target.closest('[data-comment-id]');
+    if (!btn || !confirm('Delete this comment?')) return;
     try {
-      await api('DELETE', `/api/comments/${btn.dataset.id}`);
-      await loadEvents();
+      await api('DELETE', `/api/comments/${btn.dataset.commentId}`);
+      await loadCalendar();
     } catch (err) {
       $('#comment-error').textContent = err.message;
+    }
+  });
+
+  // ---------- Organizer sign-in / sign-out ----------
+
+  $('#admin-toggle').addEventListener('click', async () => {
+    if (!state.isAdmin) {
+      $('#admin-error').textContent = '';
+      $('#admin-password').value = '';
+      $('#admin-dialog').showModal();
+      $('#admin-password').focus();
+      return;
+    }
+    try {
+      await api('POST', '/api/admin/logout');
+    } finally {
+      await loadCalendar();
+    }
+  });
+
+  $('#admin-cancel').addEventListener('click', () => $('#admin-dialog').close());
+
+  $('#admin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submit = $('#admin-submit');
+    submit.disabled = true;
+    $('#admin-error').textContent = '';
+    try {
+      await api('POST', '/api/admin/login', { password: $('#admin-password').value });
+      $('#admin-password').value = '';
+      $('#admin-dialog').close();
+      await loadCalendar();
+    } catch (err) {
+      $('#admin-error').textContent = err.message;
+    } finally {
+      submit.disabled = false;
     }
   });
 
   // ---------- Start ----------
 
   async function init() {
-    setAuthMode('login');
     try {
-      const { user } = await api('GET', '/api/me');
-      state.user = user;
-      await loadEvents();
-      showApp();
+      await loadCalendar();
     } catch {
-      showAuth();
-      $('#auth-view').hidden = false;
+      $('#sync-status').textContent = 'Offline – retrying';
     }
+    startPolling();
   }
 
   init();
