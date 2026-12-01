@@ -38,6 +38,7 @@ body {
   display: flex;
   flex-direction: column;
   font-family: var(--serif);
+  font-size: 18px;
   color: var(--ink);
   background:
     radial-gradient(circle at 1px 1px, rgba(184, 145, 47, 0.14) 1px, transparent 0) 0 0 / 22px 22px,
@@ -47,7 +48,7 @@ body {
 main {
   flex: 1;
   width: 100%;
-  max-width: 1200px;
+  max-width: 1400px;
   margin: 1.5rem auto;
   padding: 0 1rem;
 }
@@ -335,7 +336,7 @@ input, select, textarea {
 
 .layout {
   display: grid;
-  grid-template-columns: 1fr 320px;
+  grid-template-columns: 1fr 400px;
   gap: 1rem;
   align-items: start;
 }
@@ -365,7 +366,7 @@ input, select, textarea {
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 8px;
-  min-height: 92px;
+  min-height: 124px;
   padding: 0.35rem;
   display: flex;
   flex-direction: column;
@@ -395,7 +396,7 @@ input, select, textarea {
 }
 
 .pill {
-  font-size: 0.72rem;
+  font-size: 0.85rem;
   line-height: 1.25;
   color: #fff;
   background: var(--cat, var(--marian));
@@ -495,7 +496,7 @@ aside h3 {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  max-height: 420px;
+  max-height: 640px;
   overflow-y: auto;
 }
 
