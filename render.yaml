@@ -1,0 +1,27 @@
+# Render Blueprint: lets Render set up the calendar from this repo.
+# A persistent disk is required so sign-ups, events and comments survive restarts.
+# Disks need a paid instance type (Starter). ADMIN_PASSWORD is entered in the Render
+# dashboard when you create the Blueprint, so it is never stored in this repo.
+services:
+  - type: web
+    name: community-calendar
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/calendar
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_FILE
+        value: /var/data/db.json
+      - key: SECURE_COOKIES
+        value: "1"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ADMIN_PASSWORD
+        sync: false
+    disk:
+      name: calendar-data
+      mountPath: /var/data
+      sizeGB: 1
