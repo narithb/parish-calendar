@@ -205,11 +205,11 @@ h2, h3 {
 }
 .btn.danger:hover { background: #f6e4e6; }
 
-#user-bar .btn.ghost {
+.site-header .btn.ghost {
   color: #fdf8ea;
-  border-color: rgba(255, 255, 255, 0.4);
+  border-color: rgba(255, 255, 255, 0.55);
 }
-#user-bar .btn.ghost:hover { background: rgba(255, 255, 255, 0.12); }
+.site-header .btn.ghost:hover { background: rgba(255, 255, 255, 0.12); }
 
 :focus-visible {
   outline: 2px solid var(--gold);
