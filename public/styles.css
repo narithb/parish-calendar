@@ -17,17 +17,8 @@
   --shadow: 0 1px 2px rgba(46, 42, 36, 0.08), 0 6px 18px rgba(46, 42, 36, 0.06);
 }
 
-/* Event type colours */
-[data-cat="Worship"] { --cat: #6b3fa0; }    /* violet */
-[data-cat="Sacrament"] { --cat: #b8912f; }  /* gold */
-[data-cat="Ministry"] { --cat: #1f3d7a; }   /* Marian blue */
-[data-cat="Youth"] { --cat: #3d7a3a; }      /* green */
-[data-cat="Family"] { --cat: #b5652b; }     /* copper */
-[data-cat="Education"] { --cat: #2f7a7a; }  /* teal */
-[data-cat="Fundraiser"] { --cat: #8a6d1e; } /* dark gold */
-[data-cat="Outreach"] { --cat: #7a1f2b; }   /* burgundy */
-[data-cat="Social"] { --cat: #c0603a; }     /* terracotta */
-[data-cat="Other"] { --cat: #7b7163; }      /* muted */
+/* Event colour: every event is a charity event */
+[data-cat="Charity"] { --cat: #7a1f2b; }    /* burgundy */
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

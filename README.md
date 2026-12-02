@@ -2,7 +2,7 @@
 
 A shared master calendar for a community, parish or neighbourhood group. Anyone can:
 
-- **Add an event** with a title, event type, date, times, location and details
+- **Add a charity event** with a title, date, times, location and details
 - **Sign up** for an event by entering their name, and optionally an email and phone number
 - **Post a comment** in the sidebar
 
@@ -67,7 +67,7 @@ test/api.test.js     API tests (node:test)
 
 | Method | Path                                   | Who          | Description                                |
 | ------ | -------------------------------------- | ------------ | ------------------------------------------ |
-| GET    | `/api/calendar`                        | anyone       | Events, sign-up names, comments, event types |
+| GET    | `/api/calendar`                        | anyone       | Events, sign-up names, comments              |
 | POST   | `/api/events`                          | anyone       | Add an event                               |
 | POST   | `/api/events/:id/signups`              | anyone       | Sign up for an event                       |
 | POST   | `/api/comments`                        | anyone       | Post a comment                             |

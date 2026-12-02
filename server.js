@@ -21,18 +21,9 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 5; // per IP per 15 minutes
 const COMMENT_LIST_LIMIT = 100;
 
-const EVENT_TYPES = [
-  'Worship',
-  'Sacrament',
-  'Ministry',
-  'Youth',
-  'Family',
-  'Education',
-  'Fundraiser',
-  'Outreach',
-  'Social',
-  'Other',
-];
+// Every event on this calendar is a charity event.
+const EVENT_TYPE = 'Charity';
+const EVENT_TYPES = [EVENT_TYPE];
 const LIMITS = { name: 80, title: 120, location: 200, description: 2000, comment: 500, email: 254 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?[0-9 ()\-.]{7,20}$/;
@@ -220,8 +211,7 @@ function cleanEvent(body) {
   rejectSpam(body);
   const createdBy = requireText(body.name, 'Please enter your name so others know who added this event.', LIMITS.name);
   const title = requireText(body.title, 'Please give the event a title.', LIMITS.title);
-  const type = text(body.type);
-  if (!EVENT_TYPES.includes(type)) throw bad('Please choose an event type.');
+  const type = EVENT_TYPE;
   const date = text(body.date);
   if (!isValidDate(date)) throw bad('Please choose a valid date.');
 

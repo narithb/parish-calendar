@@ -7,11 +7,9 @@
   const state = {
     isAdmin: false,
     events: [],
-    types: [],
     comments: [],
     month: startOfMonth(new Date()),
     selected: ymd(new Date()),
-    filter: 'All',
     detailId: null,
   };
 
@@ -93,11 +91,8 @@
     return data;
   }
 
-  function visibleEvents() {
-    return state.filter === 'All' ? state.events : state.events.filter((e) => e.type === state.filter);
-  }
   function eventsOn(date) {
-    return visibleEvents().filter((e) => e.date === date);
+    return state.events.filter((e) => e.date === date);
   }
 
   // ---------- Loading & live updates ----------
@@ -105,7 +100,6 @@
   async function loadCalendar() {
     const data = await api('GET', '/api/calendar');
     state.events = data.events;
-    state.types = data.types;
     state.comments = data.comments;
     state.isAdmin = data.isAdmin;
     document.body.classList.toggle('is-admin', state.isAdmin);
@@ -141,34 +135,10 @@
 
   function renderAll() {
     $('#admin-toggle').textContent = state.isAdmin ? 'Organizer sign out' : 'Organizer sign in';
-    renderFilters();
     renderMonth();
     renderDay();
     renderUpcoming();
     renderComments();
-  }
-
-  function renderFilters() {
-    const bar = $('#filters');
-    bar.replaceChildren();
-    for (const type of ['All', ...state.types]) {
-      const count = type === 'All'
-        ? state.events.length
-        : state.events.filter((e) => e.type === type).length;
-      bar.append(
-        el(
-          'button',
-          {
-            type: 'button',
-            class: 'chip' + (state.filter === type ? ' active' : ''),
-            'data-cat': type === 'All' ? null : type,
-            'aria-pressed': String(state.filter === type),
-          },
-          type,
-          el('span', { class: 'count' }, count),
-        ),
-      );
-    }
   }
 
   function renderMonth() {
@@ -288,14 +258,7 @@
     }
   }
 
-  // ---------- Month navigation, filters & selection ----------
-
-  $('#filters').addEventListener('click', (e) => {
-    const chip = e.target.closest('.chip');
-    if (!chip) return;
-    state.filter = chip.dataset.cat ?? 'All';
-    renderAll();
-  });
+  // ---------- Month navigation & selection ----------
 
   $('#month-grid').addEventListener('click', (e) => {
     const cell = e.target.closest('.day');
@@ -331,8 +294,6 @@
     $('#ev-name').value = recall('name');
     $('#ev-title').value = '';
     $('#ev-date').value = state.selected;
-    $('#ev-type').replaceChildren(...state.types.map((t) => el('option', { value: t }, t)));
-    $('#ev-type').value = 'Social';
     $('#ev-start').value = '';
     $('#ev-end').value = '';
     $('#ev-location').value = '';
@@ -351,7 +312,6 @@
     const payload = {
       name: $('#ev-name').value,
       title: $('#ev-title').value,
-      type: $('#ev-type').value,
       date: $('#ev-date').value,
       startTime: $('#ev-start').value,
       endTime: $('#ev-end').value,

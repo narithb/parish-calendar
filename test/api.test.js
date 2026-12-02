@@ -47,7 +47,7 @@ async function call(method, route, { body, cookie } = {}) {
 const validEvent = {
   name: 'Maria Gonzalez',
   title: 'Food Pantry Shift',
-  type: 'Outreach',
+  type: 'Charity',
   date: '2030-03-14',
   startTime: '09:00',
   endTime: '11:00',
@@ -65,7 +65,7 @@ test('anyone can view the calendar without signing in', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.data.isAdmin, false);
   assert.deepEqual(res.data.events, []);
-  assert.ok(res.data.types.includes('Outreach'));
+  assert.deepEqual(res.data.types, ['Charity']);
 });
 
 test('anyone can add an event with their name, without an account', async () => {
@@ -75,13 +75,13 @@ test('anyone can add an event with their name, without an account', async () => 
   const cal = await call('GET', '/api/calendar');
   assert.equal(cal.data.events.length, 1);
   assert.equal(cal.data.events[0].createdBy, 'Maria Gonzalez');
+  assert.equal(cal.data.events[0].type, 'Charity');
   eventId = cal.data.events[0].id;
 });
 
 test('events need a name, a valid type and a valid date', async () => {
   const cases = [
     [{ ...validEvent, name: '' }, /name/i],
-    [{ ...validEvent, type: 'Nonsense' }, /event type/i],
     [{ ...validEvent, date: '2030-02-30' }, /date/i],
     [{ ...validEvent, endTime: '08:00' }, /after the start/],
   ];
